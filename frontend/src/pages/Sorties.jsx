@@ -7,6 +7,7 @@ import {
   getFacturesInternes,
   facturerInterné,
   ajouterArticlesInterne,
+  annulerFactureInterne,
 } from "../api/stockSecondaire.api";
 import { getAbonnes } from "../api/abonne.api";
 import { useAuth } from "../context/AuthContext";
@@ -33,6 +34,7 @@ import {
   UserCheck,
   Percent,
   Check,
+  Ban,
 } from "lucide-react";
 import { useReactToPrint } from "react-to-print";
 import { Receipt } from "../components/Receipt";
@@ -83,7 +85,7 @@ export default function Sorties() {
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [factureDetail, setFactureDetail] = useState(null);
 
-  // Impression des reçus / factures (CORRECTION : contentRef prend directement la ref)
+  // Impression des reçus / factures
   const [lastSaleToPrint, setLastSaleToPrint] = useState(null);
   const receiptRef = useRef(null);
   const handlePrintReceipt = useReactToPrint({
@@ -335,6 +337,38 @@ export default function Sorties() {
       setSuccessMsg("");
     },
   });
+
+  const annulerFactureMutation = useMutation({
+    mutationFn: (id) => annulerFactureInterne(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries(["stock-secondaire"]);
+      queryClient.invalidateQueries(["factures-internes"]);
+      if (factureDetail?.id === id) {
+        setShowDetailModal(false);
+        setFactureDetail(null);
+      }
+      setSuccessMsg(
+        "Facturation annulée et quantités restituées dans le stock secondaire.",
+      );
+      setErrorMsg("");
+    },
+    onError: (err) => {
+      setErrorMsg(
+        err.response?.data?.message ||
+          "Erreur lors de l'annulation de la facture du patient.",
+      );
+      setSuccessMsg("");
+    },
+  });
+
+  const handleAnnulerFacture = (facture) => {
+    const confirmed = window.confirm(
+      `Confirmer l'annulation de la facture #${facture.id} (${facture.nom_client}) ? Les médicaments facturés seront réintégrés dans le stock secondaire.`,
+    );
+    if (confirmed) {
+      annulerFactureMutation.mutate(facture.id);
+    }
+  };
 
   const handleAddToCart = () => {
     if (!selectedProduct) return;
@@ -1539,6 +1573,14 @@ export default function Sorties() {
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAnnulerFacture(facture)}
+                                  className="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                                  title="Annuler la facturation et restituer le stock secondaire"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -1953,7 +1995,7 @@ export default function Sorties() {
               </span>
             </div>
 
-            <div className="mt-5 flex gap-2">
+            <div className="mt-5 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1973,6 +2015,14 @@ export default function Sorties() {
                 className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-semibold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Printer className="w-4 h-4" /> Imprimer
+              </button>
+              <button
+                type="button"
+                disabled={annulerFactureMutation.isPending}
+                onClick={() => handleAnnulerFacture(factureDetail)}
+                className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Ban className="w-4 h-4" /> Annuler la facture
               </button>
             </div>
           </div>
