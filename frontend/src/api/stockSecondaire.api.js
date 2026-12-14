@@ -13,3 +13,6 @@ export const facturerInterné = (data) =>
 // Ajouter de nouveaux médicaments consommés (J+1, J+2...) à la facture d'un patient
 export const ajouterArticlesInterne = (id, data) =>
   API.post(`/stock-secondaire/facturer-plus/${id}`, data);
+
+export const annulerFactureInterne = (id) =>
+  API.delete(`/stock-secondaire/factures/${id}`);

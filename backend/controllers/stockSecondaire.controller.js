@@ -254,3 +254,81 @@ exports.ajouterArticlesInterne = async (req, res) => {
     });
   }
 };
+
+// DELETE /api/stock-secondaire/factures/:id — Annuler une facture interne et restituer le stock secondaire
+exports.annulerFactureInterne = async (req, res) => {
+  const transaction = await sequelize.transaction();
+
+  try {
+    const { id } = req.params;
+
+    const vente = await Vente.findOne({
+      where: { id, type_vente: "interne" },
+      include: [
+        {
+          model: DetailVente,
+          as: "items",
+        },
+      ],
+      transaction,
+    });
+
+    if (!vente) {
+      await transaction.rollback();
+      return res.status(404).json({
+        message: "Facture patient interné introuvable.",
+      });
+    }
+
+    // Restituer chaque article dans le stock secondaire
+    for (const item of vente.items || []) {
+      const qteARestituer = parseInt(item.quantite, 10) || 0;
+      if (qteARestituer <= 0 || !item.produit_id) continue;
+
+      let stockSec = await StockSecondaire.findOne({
+        where: { produit_id: item.produit_id },
+        transaction,
+      });
+
+      if (stockSec) {
+        await stockSec.increment("quantite", {
+          by: qteARestituer,
+          transaction,
+        });
+      } else {
+        await StockSecondaire.create(
+          {
+            produit_id: item.produit_id,
+            quantite: qteARestituer,
+          },
+          { transaction },
+        );
+      }
+    }
+
+    // Supprimer les détails de vente puis la facture
+    await DetailVente.destroy({
+      where: { vente_id: vente.id },
+      transaction,
+    });
+
+    await vente.destroy({ transaction });
+
+    await transaction.commit();
+
+    return res.status(200).json({
+      message:
+        "Facture annulée et quantités restituées au stock secondaire avec succès.",
+      vente_id: vente.id,
+    });
+  } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
+    console.error("Erreur annulation facture interne:", error);
+    return res.status(500).json({
+      message: "Erreur lors de l'annulation de la facture interne",
+      error: error.message,
+    });
+  }
+};

@@ -11,10 +11,27 @@ import {
   Search,
   ChevronLeft,
   ChevronRight,
-  Calendar,
+  Building2,
 } from "lucide-react";
 import { useReactToPrint } from "react-to-print";
 import Entete from "../assets/entete.png";
+
+const MOIS_LISTE = [
+  { value: "0", label: "Janvier" },
+  { value: "1", label: "Février" },
+  { value: "2", label: "Mars" },
+  { value: "3", label: "Avril" },
+  { value: "4", label: "Mai" },
+  { value: "5", label: "Juin" },
+  { value: "6", label: "Juillet" },
+  { value: "7", label: "Août" },
+  { value: "8", label: "Septembre" },
+  { value: "9", label: "Octobre" },
+  { value: "10", label: "Novembre" },
+  { value: "11", label: "Décembre" },
+];
+
+const ANNEES_PAR_DEFAUT = ["2025", "2026", "2027", "2028"];
 
 export default function CreditVentes() {
   const queryClient = useQueryClient();
@@ -26,6 +43,19 @@ export default function CreditVentes() {
 
   // États pour les onglets de période ('all', 'today', 'week', 'month', 'year')
   const [activeTab, setActiveTab] = useState("all");
+
+  // Sélection dynamique du mois (0 à 11) et de l'année (2025 à 2028+)
+  const [selectedMonth, setSelectedMonth] = useState(
+    new Date().getMonth().toString(),
+  );
+  const [selectedYear, setSelectedYear] = useState(
+    ANNEES_PAR_DEFAUT.includes(new Date().getFullYear().toString())
+      ? new Date().getFullYear().toString()
+      : "2026",
+  );
+
+  // Filtre par entreprise ('all', '__SANS_ENTREPRISE__', ou nom exact de l'entreprise)
+  const [selectedEntreprise, setSelectedEntreprise] = useState("all");
 
   // États pour la recherche et la pagination
   const [searchTerm, setSearchTerm] = useState("");
@@ -44,16 +74,54 @@ export default function CreditVentes() {
     documentTitle: `Rapport_Ventes_Credit_${new Date().toISOString().split("T")[0]}`,
   });
 
-  // Filtrage combiné : par dateVente (onglets) puis par Texte (recherche)
+  // Liste des années disponibles (2025, 2026, 2027, 2028 + années présentes dans ventesCredit)
+  const availableYears = useMemo(() => {
+    const yearsSet = new Set(ANNEES_PAR_DEFAUT);
+    ventesCredit.forEach((vente) => {
+      const dateRef = vente.dateVente || vente.createdAt;
+      if (!dateRef) return;
+      const d = new Date(dateRef);
+      if (!isNaN(d.getTime())) {
+        yearsSet.add(d.getFullYear().toString());
+      }
+    });
+    return Array.from(yearsSet).sort();
+  }, [ventesCredit]);
+
+  // Liste triée des entreprises disponibles dans les ventes à crédit
+  const entreprisesOptions = useMemo(() => {
+    const names = new Set();
+    let hasWithoutCompany = false;
+
+    ventesCredit.forEach((vente) => {
+      const nomEnt = (
+        vente.abonne?.entreprise?.nom ||
+        vente.entreprise?.nom ||
+        ""
+      ).trim();
+      if (nomEnt) {
+        names.add(nomEnt);
+      } else {
+        hasWithoutCompany = true;
+      }
+    });
+
+    return {
+      list: Array.from(names).sort((a, b) => a.localeCompare(b, "fr")),
+      hasWithoutCompany,
+    };
+  }, [ventesCredit]);
+
+  // Filtrage combiné : période -> entreprise -> recherche textuelle
   const filteredVentes = useMemo(() => {
     const now = new Date();
 
     // 1. Filtrage par onglet de période basé sur dateVente
     const periodFiltered = ventesCredit.filter((vente) => {
-      // Utilisation de dateVente (avec repli sur createdAt si besoin)
       const dateRef = vente.dateVente || vente.createdAt;
       if (!dateRef) return true;
       const venteDate = new Date(dateRef);
+      if (isNaN(venteDate.getTime())) return false;
 
       if (activeTab === "today") {
         return venteDate.toDateString() === now.toDateString();
@@ -66,28 +134,47 @@ export default function CreditVentes() {
       }
       if (activeTab === "month") {
         return (
-          venteDate.getMonth() === now.getMonth() &&
-          venteDate.getFullYear() === now.getFullYear()
+          venteDate.getMonth() === parseInt(selectedMonth, 10) &&
+          venteDate.getFullYear() === parseInt(selectedYear, 10)
         );
       }
       if (activeTab === "year") {
-        return venteDate.getFullYear() === now.getFullYear();
+        return venteDate.getFullYear() === parseInt(selectedYear, 10);
       }
       return true; // 'all'
     });
 
-    // 2. Filtrage par recherche textuelle
-    const query = searchTerm.trim().toLowerCase();
-    if (!query) return periodFiltered;
+    // 2. Filtrage par entreprise
+    const companyFiltered = periodFiltered.filter((vente) => {
+      if (selectedEntreprise === "all") return true;
+      const nomEnt = (
+        vente.abonne?.entreprise?.nom ||
+        vente.entreprise?.nom ||
+        ""
+      ).trim();
 
-    return periodFiltered.filter((vente) => {
+      if (selectedEntreprise === "__SANS_ENTREPRISE__") {
+        return !nomEnt;
+      }
+      return nomEnt === selectedEntreprise;
+    });
+
+    // 3. Filtrage par recherche textuelle
+    const query = searchTerm.trim().toLowerCase();
+    if (!query) return companyFiltered;
+
+    return companyFiltered.filter((vente) => {
       const factureId = `#${vente.id}`.toLowerCase();
       const abonneNom = (
         vente.abonne?.nom ||
         vente.nom_client ||
         ""
       ).toLowerCase();
-      const entrepriseNom = (vente.abonne?.entreprise?.nom || "").toLowerCase();
+      const entrepriseNom = (
+        vente.abonne?.entreprise?.nom ||
+        vente.entreprise?.nom ||
+        ""
+      ).toLowerCase();
 
       return (
         factureId.includes(query) ||
@@ -95,7 +182,29 @@ export default function CreditVentes() {
         entrepriseNom.includes(query)
       );
     });
-  }, [ventesCredit, activeTab, searchTerm]);
+  }, [
+    ventesCredit,
+    activeTab,
+    selectedMonth,
+    selectedYear,
+    selectedEntreprise,
+    searchTerm,
+  ]);
+
+  // Libellé lisible de la période active pour le rapport imprimé
+  const periodeLabel = useMemo(() => {
+    if (activeTab === "month") {
+      const moisNom =
+        MOIS_LISTE.find((m) => m.value === selectedMonth)?.label || "";
+      return `${moisNom} ${selectedYear}`;
+    }
+    if (activeTab === "year") {
+      return `Année ${selectedYear}`;
+    }
+    if (activeTab === "today") return "Aujourd'hui";
+    if (activeTab === "week") return "Cette semaine";
+    return "Toutes les périodes";
+  }, [activeTab, selectedMonth, selectedYear]);
 
   // Calcul de la pagination
   const totalPages = Math.ceil(filteredVentes.length / ITEMS_PER_PAGE);
@@ -105,7 +214,7 @@ export default function CreditVentes() {
     startIndex + ITEMS_PER_PAGE,
   );
 
-  // Calcul des totaux globaux comptables sur l'ensemble filtré (période + recherche)
+  // Calcul des totaux globaux comptables sur l'ensemble filtré
   const totauxComptables = useMemo(() => {
     return filteredVentes.reduce(
       (acc, vente) => {
@@ -219,88 +328,154 @@ export default function CreditVentes() {
         </div>
       )}
 
-      {/* Barre d'onglets de filtrage par période */}
-      <div className="flex items-center gap-2 border-b border-slate-200 mb-6 overflow-x-auto pb-1">
-        <button
-          onClick={() => {
-            setActiveTab("all");
-            setCurrentPage(1);
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === "all"
-              ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Tous ({ventesCredit.length})
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab("today");
-            setCurrentPage(1);
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === "today"
-              ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Aujourd'hui
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab("week");
-            setCurrentPage(1);
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === "week"
-              ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Cette semaine
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab("month");
-            setCurrentPage(1);
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === "month"
-              ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Ce mois
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab("year");
-            setCurrentPage(1);
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === "year"
-              ? "bg-slate-900 text-white shadow-sm"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Cette année
-        </button>
+      {/* Barre d'onglets de filtrage par période + sélecteurs Mois / Année */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 mb-6 pb-2">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            onClick={() => {
+              setActiveTab("all");
+              setCurrentPage(1);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "all"
+                ? "bg-slate-900 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Tous ({ventesCredit.length})
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab("today");
+              setCurrentPage(1);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "today"
+                ? "bg-slate-900 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Aujourd'hui
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab("week");
+              setCurrentPage(1);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "week"
+                ? "bg-slate-900 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Cette semaine
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab("month");
+              setCurrentPage(1);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "month"
+                ? "bg-slate-900 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Ce mois
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab("year");
+              setCurrentPage(1);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === "year"
+                ? "bg-slate-900 text-white shadow-sm"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Cette année
+          </button>
+        </div>
+
+        {/* Filtres additionnels Mois (Janvier - Décembre) et Année (2025 - 2028) */}
+        {(activeTab === "month" || activeTab === "year") && (
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTab === "month" && (
+              <select
+                value={selectedMonth}
+                onChange={(e) => {
+                  setSelectedMonth(e.target.value);
+                  setCurrentPage(1);
+                }}
+                aria-label="Choisir le mois"
+                className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 shadow-sm cursor-pointer"
+              >
+                {MOIS_LISTE.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={selectedYear}
+              onChange={(e) => {
+                setSelectedYear(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Choisir l'année"
+              className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 shadow-sm cursor-pointer"
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
-      {/* Champ de recherche */}
-      <div className="mb-4 relative max-w-sm">
-        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-        <input
-          type="text"
-          placeholder="Rechercher par facture, abonné, entreprise..."
-          value={searchTerm}
-          onChange={(e) => {
-            setSearchTerm(e.target.value);
-            setCurrentPage(1);
-          }}
-          className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 shadow-sm"
-        />
+      {/* Filtres : Recherche + Entreprise */}
+      <div className="mb-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Rechercher par facture, abonné, entreprise..."
+            value={searchTerm}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 shadow-sm"
+          />
+        </div>
+
+        <div className="relative min-w-[220px]">
+          <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <select
+            value={selectedEntreprise}
+            onChange={(e) => {
+              setSelectedEntreprise(e.target.value);
+              setCurrentPage(1);
+            }}
+            aria-label="Filtrer par entreprise"
+            className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-8 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 shadow-sm cursor-pointer"
+          >
+            <option value="all">Toutes les entreprises</option>
+            {entreprisesOptions.list.map((entNom) => (
+              <option key={entNom} value={entNom}>
+                {entNom}
+              </option>
+            ))}
+            {entreprisesOptions.hasWithoutCompany && (
+              <option value="__SANS_ENTREPRISE__">Sans entreprise (—)</option>
+            )}
+          </select>
+        </div>
       </div>
 
       {/* Tableau de suivi comptable principal */}
@@ -341,6 +516,10 @@ export default function CreditVentes() {
                         year: "numeric",
                       })
                     : "—";
+                  const entrepriseLabel =
+                    vente.abonne?.entreprise?.nom ||
+                    vente.entreprise?.nom ||
+                    "—";
                   return (
                     <tr key={vente.id} className="hover:bg-slate-50/50">
                       <td className="py-3.5 px-6 font-semibold text-slate-900">
@@ -353,7 +532,7 @@ export default function CreditVentes() {
                         {vente.abonne?.nom || vente.nom_client}
                       </td>
                       <td className="py-3.5 px-6 text-slate-500">
-                        {vente.abonne?.entreprise?.nom || "—"}
+                        {entrepriseLabel}
                       </td>
                       <td className="py-3.5 px-6 text-right">
                         {vente.total.toLocaleString()} FC
@@ -520,7 +699,20 @@ export default function CreditVentes() {
             État des Créances & Ventes à Crédit
           </h2>
           <p className="text-xs text-slate-500 text-center mb-6">
-            Date d'édition :{" "}
+            Période :{" "}
+            <span className="font-bold text-slate-700">{periodeLabel}</span>
+            {selectedEntreprise !== "all" && (
+              <>
+                {" "}
+                | Entreprise :{" "}
+                <span className="font-bold text-slate-700">
+                  {selectedEntreprise === "__SANS_ENTREPRISE__"
+                    ? "Sans entreprise"
+                    : selectedEntreprise}
+                </span>
+              </>
+            )}{" "}
+            | Date d'édition :{" "}
             {new Date().toLocaleDateString("fr-FR", {
               day: "numeric",
               month: "long",
@@ -560,6 +752,8 @@ export default function CreditVentes() {
                       year: "numeric",
                     })
                   : "—";
+                const entrepriseLabel =
+                  vente.abonne?.entreprise?.nom || vente.entreprise?.nom || "—";
                 return (
                   <tr key={vente.id} className="border-b border-slate-200">
                     <td className="p-2 border border-slate-300 font-semibold">
@@ -572,7 +766,7 @@ export default function CreditVentes() {
                       {vente.abonne?.nom || vente.nom_client}
                     </td>
                     <td className="p-2 border border-slate-300 text-slate-600">
-                      {vente.abonne?.entreprise?.nom || "—"}
+                      {entrepriseLabel}
                     </td>
                     <td className="p-2 border border-slate-300 text-right">
                       {vente.total.toLocaleString()} FC
